@@ -1,12 +1,14 @@
 # Next.js specific files (frontend)
-frontend/.next/
-frontend/out/
-frontend/node_modules/
+factory-monitor-frontend/.next/
+factory-monitor-frontend/out/
+factory-monitor-frontend/node_modules/
 
 # Nest.js specific files (backend)
-backend/dist/ # Nest.js compiled output
-backend/node_modules/
-
+factory-monitor-backend/dist/ # Nest.js compiled output
+factory-monitor-backend/node_modules/
+node_modules/
+node_modules
+/node_modules
 # General project ignored files
 .env
 *.log
@@ -79,3 +81,18 @@ Dockerfile.local # If you have local-only Dockerfiles that shouldn't be tracked.
 *.zip
 .next-prerender-manifest.json
 .next-prerender-manifest.js
+node_modules
+node_modules
+node_modules
+node_modules
+node_modules
+
+IDE and Editor specific
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+OS
+.DS_Store
+Thumbs.db

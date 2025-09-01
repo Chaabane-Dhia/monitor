@@ -1,25 +1,22 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
 
-// Import the new factory data
-import { factories, machines, allSensors as initialAllSensors } from '../data/factoryData';
-import { Sensor, Machine, Factory } from '../types';
+import { Sensor, Machine, Factory, SensorReading } from '../types';
+import { useWebSocket } from '../context/WebSocketContext';
 
-// Helper function to calculate accumulation for a period
+// Helper function to calculate accumulation for a period for Energy, Water, Gas
 const getAccumulatedSensorData = (
-  currentFactorySensors: Sensor[], // Pass only sensors relevant to the selected factory
+  currentFactorySensors: Sensor[], 
   timeFilter: string,
-  simulationIntervalSeconds: number
 ) => {
   const energySensors = currentFactorySensors.filter(s => s.name.includes("Active Energy Sensor"));
   const waterSensors = currentFactorySensors.filter(s => s.name.includes("Water Flow Sensor"));
   const gasSensors = currentFactorySensors.filter(s => s.name.includes("Gas Pressure Sensor"));
 
   if (energySensors.length === 0 && waterSensors.length === 0 && gasSensors.length === 0) {
-    // console.warn("No relevant sensors found for accumulation graph for this factory."); // Keep this for actual warnings
     return { graphData: [], totalEnergy: 0, totalWater: 0, totalGas: 0 };
   }
 
@@ -27,9 +24,9 @@ const getAccumulatedSensorData = (
   let periodStart: Date;
 
   switch (timeFilter) {
-    case '1min':
-      periodStart = new Date(now.getTime() - 60 * 1000);
-      break;
+    // case '1min': // Removed 1min filter option
+    //   periodStart = new Date(now.getTime() - 60 * 1000);
+    //   break;
     case '1hour':
       periodStart = new Date(now.getTime() - 60 * 60 * 1000);
       break;
@@ -40,20 +37,23 @@ const getAccumulatedSensorData = (
       periodStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
       break;
     case '1month':
-      periodStart = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds());
+      periodStart = new Date(now);
+      periodStart.setMonth(now.getMonth() - 1);
       break;
     default:
-      periodStart = new Date(now.getTime() - 60 * 1000);
+      periodStart = new Date(now.getTime() - 60 * 60 * 1000); // Default to 1 hour
       break;
   }
 
-  const allEnergyReadings = energySensors.flatMap(s => s.readings.filter((r: any) => r.time.getTime() >= periodStart.getTime()));
-  const allWaterReadings = waterSensors.flatMap(s => s.readings.filter((r: any) => r.time.getTime() >= periodStart.getTime()));
-  const allGasReadings = gasSensors.flatMap(s => s.readings.filter((r: any) => r.time.getTime() >= periodStart.getTime()));
+  // Filter readings based on periodStart and sort them by timestamp
+  const filterAndSortReadings = (sensorList: Sensor[]) => {
+    return sensorList.flatMap(s => s.readings.filter(r => r.timestamp.getTime() >= periodStart.getTime()))
+                     .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+  };
 
-  allEnergyReadings.sort((a, b) => a.time.getTime() - b.time.getTime());
-  allWaterReadings.sort((a, b) => a.time.getTime() - b.time.getTime());
-  allGasReadings.sort((a, b) => a.time.getTime() - b.time.getTime());
+  const allEnergyReadings = filterAndSortReadings(energySensors);
+  const allWaterReadings = filterAndSortReadings(waterSensors);
+  const allGasReadings = filterAndSortReadings(gasSensors);
 
   const accumulatedData: any[] = [];
   let currentAccumulatedEnergy = 0;
@@ -64,31 +64,29 @@ const getAccumulatedSensorData = (
   let segmentsCount: number;
 
   switch (timeFilter) {
-    case '1min':
-      segmentDurationMs = simulationIntervalSeconds * 1000;
-      segmentsCount = Math.ceil((60 * 1000) / segmentDurationMs);
-      if (segmentsCount === 0) segmentsCount = 1;
-      break;
+    // case '1min': // Removed 1min filter option
+    //   segmentDurationMs = 10 * 1000;
+    //   segmentsCount = 6;
+    //   break;
     case '1hour':
-      segmentDurationMs = 5 * 60 * 1000; // 5 minutes
+      segmentDurationMs = 5 * 60 * 1000;
       segmentsCount = 12;
       break;
     case '1day':
-      segmentDurationMs = 60 * 60 * 1000; // 1 hour
+      segmentDurationMs = 60 * 60 * 1000;
       segmentsCount = 24;
       break;
     case '1week':
-      segmentDurationMs = 24 * 60 * 60 * 1000; // 1 day
+      segmentDurationMs = 24 * 60 * 60 * 1000;
       segmentsCount = 7;
       break;
     case '1month':
-      segmentDurationMs = (30 * 24 * 60 * 60 * 1000) / 30; // Approx 1 day per segment for 30 segments
+      segmentDurationMs = (30 * 24 * 60 * 60 * 1000) / 30;
       segmentsCount = 30;
       break;
     default:
-      segmentDurationMs = simulationIntervalSeconds * 1000;
-      segmentsCount = Math.ceil((60 * 1000) / segmentDurationMs);
-      if (segmentsCount === 0) segmentsCount = 1;
+      segmentDurationMs = 5 * 60 * 1000; // Default to 1 hour segment duration
+      segmentsCount = 12; // Default to 1 hour segments
       break;
   }
 
@@ -104,18 +102,18 @@ const getAccumulatedSensorData = (
     let segmentWaterIncrease = 0;
     let segmentGasIncrease = 0;
 
-    while (energyReadingIndex < allEnergyReadings.length && allEnergyReadings[energyReadingIndex].time.getTime() < segmentEndTime.getTime()) {
+    while (energyReadingIndex < allEnergyReadings.length && allEnergyReadings[energyReadingIndex].timestamp.getTime() < segmentEndTime.getTime()) {
       segmentEnergyIncrease += allEnergyReadings[energyReadingIndex].value;
       energyReadingIndex++;
     }
 
-    while (waterReadingIndex < allWaterReadings.length && allWaterReadings[waterReadingIndex].time.getTime() < segmentEndTime.getTime()) {
-      segmentWaterIncrease += allWaterReadings[waterReadingIndex].value * (simulationIntervalSeconds / 60);
+    while (waterReadingIndex < allWaterReadings.length && allWaterReadings[waterReadingIndex].timestamp.getTime() < segmentEndTime.getTime()) {
+      segmentWaterIncrease += allWaterReadings[waterReadingIndex].value;
       waterReadingIndex++;
     }
 
-    while (gasReadingIndex < allGasReadings.length && allGasReadings[gasReadingIndex].time.getTime() < segmentEndTime.getTime()) {
-      segmentGasIncrease += (allGasReadings[gasReadingIndex].value * (simulationIntervalSeconds / 60));
+    while (gasReadingIndex < allGasReadings.length && allGasReadings[gasReadingIndex].timestamp.getTime() < segmentEndTime.getTime()) {
+      segmentGasIncrease += allGasReadings[gasReadingIndex].value;
       gasReadingIndex++;
     }
 
@@ -132,6 +130,7 @@ const getAccumulatedSensorData = (
 
     segmentStartTime = segmentEndTime;
   }
+
   const finalEnergy = currentAccumulatedEnergy;
   const finalWater = currentAccumulatedWater;
   const finalGas = currentAccumulatedGas;
@@ -144,7 +143,49 @@ const getAccumulatedSensorData = (
   };
 };
 
-const getAccumulatedStats = (data: any[], key: string, timeFilter: string) => {
+interface SensorValueStat {
+  value: number;
+  timestamp: Date;
+}
+
+const getSensorValueStats = (readings: SensorValueStat[]) => {
+  if (readings.length === 0) {
+    return { min: null, max: null, avg: null, minTime: null, maxTime: null, total: null };
+  }
+
+  let minVal = readings[0].value;
+  let maxVal = readings[0].value;
+  let minTime = readings[0].timestamp;
+  let maxTime = readings[0].timestamp;
+  let sum = 0;
+
+  for (const reading of readings) {
+    const value = reading.value;
+    sum += value;
+    if (value < minVal) {
+      minVal = value;
+      minTime = reading.timestamp;
+    }
+    if (value > maxVal) {
+      maxVal = value;
+      maxTime = reading.timestamp;
+    }
+  }
+
+  const avgVal = +(sum / readings.length).toFixed(2);
+  const totalSum = +sum.toFixed(2);
+
+  return {
+    min: +minVal.toFixed(2),
+    max: +maxVal.toFixed(2),
+    avg: avgVal,
+    minTime,
+    maxTime,
+    total: totalSum
+  };
+};
+
+const getStatsFromAccumulatedData = (data: any[], key: string) => {
   if (data.length === 0) {
     return { min: null, max: null, avg: null, minTime: null, maxTime: null, total: null };
   }
@@ -169,7 +210,7 @@ const getAccumulatedStats = (data: any[], key: string, timeFilter: string) => {
   }
 
   const avgVal = +(sum / data.length).toFixed(2);
-  const totalVal = data[data.length - 1]?.[key] || 0; // Assuming the last point's value is the "total" accumulated
+  const totalVal = data[data.length - 1]?.[key] || 0;
 
   return {
     min: +minVal.toFixed(2),
@@ -181,213 +222,116 @@ const getAccumulatedStats = (data: any[], key: string, timeFilter: string) => {
   };
 };
 
+
 export default function MachinesPage() {
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const [liveAllSensors, setLiveAllSensors] = useState<Sensor[]>(initialAllSensors);
-  const [selectedFactory, setSelectedFactory] = useState<Factory>(factories[0]);
-  const [timeFilter, setTimeFilter] = useState('1hour'); // Default to 1 hour, try '1month' to test your scenario
+  const { liveFactories, liveMachines, liveSensors, isLoadingData } = useWebSocket();
+  console.log("MP_STATUS: isLoadingData:", isLoadingData, "liveSensors count:", liveSensors.length);
 
-  const SIMULATION_INTERVAL_SECONDS = 10;
 
-  // Simulate real-time sensor data updates for ALL sensors
+  const [selectedFactoryId, setSelectedFactoryId] = useState<string | null>(null);
+  const [timeFilter, setTimeFilter] = useState('1hour'); 
+
+  // Refined useEffect for initial factory selection
   useEffect(() => {
-    const interval = setInterval(() => {
-      setLiveAllSensors(prevSensors => {
-        return prevSensors.map(sensor => {
-          const now = new Date();
-          const lastValue = sensor.readings[sensor.readings.length - 1]?.value || sensor.value;
-          const delta = (Math.random() - 0.5) * 2; // Adjust delta for green energy if needed (e.g., more positive drift)
-          let newValue = +(lastValue + delta).toFixed(1);
+    if (!isLoadingData && liveFactories.length > 0) {
+      const factoryIdFromState = (location.state as { factoryId?: string })?.factoryId;
 
-          // Specific bounds for sensor types
-          if (sensor.name.includes("Temperature")) {
-            if (newValue < -10) newValue = -10;
-            if (newValue > 40) newValue = 40;
-          } else if (sensor.name.includes("Flow")) {
-            if (newValue < 0) newValue = 0;
-            if (newValue > 100) newValue = 100;
-          } else if (sensor.name.includes("Pressure")) {
-            if (newValue < 0) newValue = 0;
-            if (newValue > 10) newValue = 10;
-          } else if (sensor.name.includes("Energy") || sensor.name.includes("Green Energy")) { // Added Green Energy here
-            if (newValue < 0) newValue = 0;
-          } else if (sensor.name.includes("Humidity")) {
-            if (newValue < 0) newValue = 0;
-            if (newValue > 100) newValue = 100;
-          } else if (sensor.name.includes("Voltage")) {
-            if (newValue < 200) newValue = 200;
-            if (newValue > 240) newValue = 240;
-          } else if (sensor.name.includes("Current")) {
-            if (newValue < 0) newValue = 0;
-            if (newValue > 30) newValue = 30;
-          }
-
-          const newReading = { time: now, value: newValue };
-
-          // Keep the readings array from growing indefinitely for long-period sensors
-          // You might want to limit the history to a certain number of readings for performance
-          const maxReadingsToKeep = 4 * 30 * 24 * 60 * 60 / sensor.simulationIntervalSeconds; // Max 4 months for relevant sensors
-          const updatedReadings = [...sensor.readings, newReading];
-          if (updatedReadings.length > maxReadingsToKeep + 100) { // Keep a small buffer
-            updatedReadings.splice(0, updatedReadings.length - maxReadingsToKeep);
-          }
-
-
-          return {
-            ...sensor,
-            value: newValue,
-            readings: updatedReadings,
-          };
-        });
-      });
-    }, SIMULATION_INTERVAL_SECONDS * 1000); // This simulation interval is for small sensors.
-                                        // Long-period sensors update less frequently by design,
-                                        // but this interval ensures their `value` property is updated
-                                        // and new readings are added.
-
-    return () => clearInterval(interval);
-  }, [SIMULATION_INTERVAL_SECONDS]);
-
-
-  const selectedFactorySensors = useMemo(() => {
-    const sensorIdsInFactory = new Set<string>();
-    selectedFactory.machines.forEach(machineId => {
-      const machine = machines.find(m => m.machineID === machineId);
-      if (machine) {
-        machine.sensors.forEach(sensorId => sensorIdsInFactory.add(sensorId));
+      if (factoryIdFromState && liveFactories.some(f => f.id === factoryIdFromState)) {
+        if (selectedFactoryId !== factoryIdFromState) {
+          setSelectedFactoryId(factoryIdFromState);
+        }
+      } else if (selectedFactoryId === null || !liveFactories.some(f => f.id === selectedFactoryId)) {
+        setSelectedFactoryId(liveFactories[0].id);
       }
+    }
+  }, [isLoadingData, liveFactories, location.state, selectedFactoryId]);
+
+
+  const selectedFactory = useMemo(() => {
+    const factory = liveFactories.find(f => f.id === selectedFactoryId);
+    return factory;
+  }, [liveFactories, selectedFactoryId]);
+
+  const machinesInSelectedFactory = useMemo(() => {
+    if (!selectedFactory) {
+      return [];
+    }
+
+    const machineIdsInSelectedFactory = new Set(selectedFactory.machines);
+    const filteredMachines = liveMachines.filter(
+      machine => machineIdsInSelectedFactory.has(machine.id)
+    );
+    return filteredMachines;
+  }, [liveMachines, selectedFactory]);
+
+  const sensorsInSelectedFactory = useMemo(() => {
+    if (!selectedFactory || machinesInSelectedFactory.length === 0) {
+      return [];
+    }
+    const sensorIdsInFactory = new Set<string>();
+    machinesInSelectedFactory.forEach(machine => {
+      machine.sensors.forEach(sensorId => sensorIdsInFactory.add(sensorId));
     });
-    // This filter is for machine-specific sensors used in the aggregated consumption graph.
-    // The green energy sensor is handled separately in its own useMemo.
-    return liveAllSensors.filter(sensor => sensorIdsInFactory.has(sensor.id));
-  }, [selectedFactory, liveAllSensors]);
+    if (selectedFactory.greenEnergySensorId) {
+      sensorIdsInFactory.add(selectedFactory.greenEnergySensorId);
+    }
+    const sensors = liveSensors.filter(sensor => sensorIdsInFactory.has(sensor.id));
+    return sensors;
+  }, [liveSensors, selectedFactory, machinesInSelectedFactory]);
 
 
   const { graphData: accumulatedSensorGraphData, totalEnergy, totalWater, totalGas } = useMemo(() => {
-    return getAccumulatedSensorData(selectedFactorySensors, timeFilter, SIMULATION_INTERVAL_SECONDS);
-  }, [selectedFactorySensors, timeFilter, SIMULATION_INTERVAL_SECONDS]);
+    return getAccumulatedSensorData(sensorsInSelectedFactory, timeFilter);
+  }, [sensorsInSelectedFactory, timeFilter]);
 
+
+  const greenEnergySensor = useMemo(() => {
+    const sensor = liveSensors.find(s => selectedFactory?.greenEnergySensorId && s.id === selectedFactory.greenEnergySensorId);
+    return sensor;
+  }, [liveSensors, selectedFactory]);
 
   const greenEnergyStats = useMemo(() => {
-    // === DEBUG LOG 1: Check if selectedFactory.greenEnergySensor exists ===
-    console.log("DEBUG: selectedFactory.greenEnergySensor:", selectedFactory.greenEnergySensor);
-
-    if (!selectedFactory.greenEnergySensor) {
-      console.warn("DEBUG: No green energy sensor defined for the selected factory.");
+    if (!greenEnergySensor || !greenEnergySensor.readings || greenEnergySensor.readings.length === 0) {
       return { min: null, max: null, avg: null, minTime: null, maxTime: null, total: null };
     }
-
-    const greenSensor = liveAllSensors.find(s => s.id === selectedFactory.greenEnergySensor.id);
-
-    // === DEBUG LOG 2: Check if greenSensor is found in liveAllSensors ===
-    console.log("DEBUG: greenSensor (from liveAllSensors):", greenSensor);
-
-    if (!greenSensor) {
-      console.warn("DEBUG: Green Energy Sensor not found in liveAllSensors for selected factory.");
-      return { min: null, max: null, avg: null, minTime: null, maxTime: null, total: null };
-    }
-
-    if (!greenSensor.readings || greenSensor.readings.length === 0) {
-        console.warn("DEBUG: Green Energy Sensor has no readings.");
-        return { min: null, max: null, avg: null, minTime: null, maxTime: null, total: null };
-    }
-
 
     const now = new Date();
     let periodStart: Date;
-
     switch (timeFilter) {
-      case '1min':
-        periodStart = new Date(now.getTime() - 60 * 1000);
-        break;
-      case '1hour':
-        periodStart = new Date(now.getTime() - 60 * 60 * 1000);
-        break;
-      case '1day':
-        periodStart = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-        break;
-      case '1week':
-        periodStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-        break;
+      // case '1min': periodStart = new Date(now.getTime() - 60 * 1000); break; // Removed 1min filter option
+      case '1hour': periodStart = new Date(now.getTime() - 60 * 60 * 1000); break;
+      case '1day': periodStart = new Date(now.getTime() - 24 * 60 * 60 * 1000); break;
+      case '1week': periodStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000); break;
       case '1month':
-        // Correctly calculate 1 month ago:
         const oneMonthAgo = new Date(now);
         oneMonthAgo.setMonth(now.getMonth() - 1);
         periodStart = oneMonthAgo;
         break;
-      default:
-        periodStart = new Date(now.getTime() - 60 * 1000);
-        break;
+      default: periodStart = new Date(now.getTime() - 60 * 60 * 1000); break; // Default to 1 hour
     }
 
-    // === DEBUG LOG 3: Check periodStart and now ===
-    console.log("DEBUG: timeFilter:", timeFilter);
-    console.log("DEBUG: periodStart:", periodStart);
-    console.log("DEBUG: now:", now);
+    const readingsInPeriod = greenEnergySensor.readings.filter(r => r.timestamp.getTime() >= periodStart.getTime());
+    return getSensorValueStats(readingsInPeriod);
+  }, [greenEnergySensor, timeFilter]);
 
 
-    const readingsInPeriod = greenSensor.readings.filter(
-      r => r.time.getTime() >= periodStart.getTime()
-    );
+  const energyStats = useMemo(() => {
+    return getStatsFromAccumulatedData(accumulatedSensorGraphData, 'energy');
+  }, [accumulatedSensorGraphData]);
 
-    // === DEBUG LOG 4: Check filtered readings ===
-    console.log(`DEBUG: greenSensor.readings.length: ${greenSensor.readings.length}`);
-    console.log(`DEBUG: readingsInPeriod.length (after filter for ${timeFilter}): ${readingsInPeriod.length}`);
-    if (readingsInPeriod.length > 0) {
-        console.log("DEBUG: First reading in period:", readingsInPeriod[0]);
-        console.log("DEBUG: Last reading in period:", readingsInPeriod[readingsInPeriod.length - 1]);
-    }
+  const waterStats = useMemo(() => {
+    return getStatsFromAccumulatedData(accumulatedSensorGraphData, 'water');
+  }, [accumulatedSensorGraphData]);
 
-
-    if (readingsInPeriod.length === 0) {
-      console.warn("DEBUG: No green energy readings found within the selected time filter period.");
-      return { min: null, max: null, avg: null, minTime: null, maxTime: null, total: null };
-    }
-
-    let minVal = readingsInPeriod[0].value;
-    let maxVal = readingsInPeriod[0].value;
-    let sum = 0;
-    let minTime = readingsInPeriod[0].time;
-    let maxTime = readingsInPeriod[0].time;
-
-    for (const reading of readingsInPeriod) {
-      sum += reading.value;
-      if (reading.value < minVal) {
-        minVal = reading.value;
-        minTime = reading.time;
-      }
-      if (reading.value > maxVal) {
-        maxVal = reading.value;
-        maxTime = reading.time;
-      }
-    }
-
-    const avgVal = +(sum / readingsInPeriod.length).toFixed(2);
-    const totalProduction = readingsInPeriod[readingsInPeriod.length - 1].value; // Assuming cumulative production
-
-    const stats = {
-      min: +minVal.toFixed(2),
-      max: +maxVal.toFixed(2),
-      avg: avgVal,
-      minTime,
-      maxTime,
-      total: +totalProduction.toFixed(2)
-    };
-
-    // === DEBUG LOG 5: Final calculated stats ===
-    console.log("DEBUG: Calculated greenEnergyStats:", stats);
-
-    return stats;
-  }, [selectedFactory.greenEnergySensor, liveAllSensors, timeFilter]);
+  const gasStats = useMemo(() => {
+    return getStatsFromAccumulatedData(accumulatedSensorGraphData, 'gas');
+  }, [accumulatedSensorGraphData]);
 
 
-  const energyStats = useMemo(() => getAccumulatedStats(accumulatedSensorGraphData, 'energy', timeFilter), [accumulatedSensorGraphData, timeFilter]);
-  const waterStats = useMemo(() => getAccumulatedStats(accumulatedSensorGraphData, 'water', timeFilter), [accumulatedSensorGraphData, timeFilter]);
-  const gasStats = useMemo(() => getAccumulatedStats(accumulatedSensorGraphData, 'gas', timeFilter), [accumulatedSensorGraphData, timeFilter]);
-
-
-  const xAxisTickFormatter = (tick: Date | string) => {
+  const xAxisTickFormatter = useCallback((tick: Date | string) => {
     const date = typeof tick === 'string' ? new Date(tick) : tick;
 
     if (!(date instanceof Date) || isNaN(date.getTime())) {
@@ -395,8 +339,8 @@ export default function MachinesPage() {
     }
 
     switch (timeFilter) {
-      case '1min':
-        return date.toLocaleTimeString([], { second: '2-digit' });
+      // case '1min': // Removed 1min filter option
+      //   return date.toLocaleTimeString([], { second: '2-digit' });
       case '1hour':
         return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       case '1day':
@@ -405,14 +349,14 @@ export default function MachinesPage() {
       case '1month':
         return date.toLocaleDateString([], { month: 'numeric', day: 'numeric' });
       default:
-        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); // Default to 1 hour format
     }
-  };
+  }, [timeFilter]);
 
-  const formatStatTime = (date: Date | null) => {
+  const formatStatTime = useCallback((date: Date | null) => {
     if (!date) return 'N/A';
     switch (timeFilter) {
-      case '1min':
+      
       case '1hour':
       case '1day':
         return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -421,73 +365,88 @@ export default function MachinesPage() {
         return date.toLocaleDateString([], { month: 'numeric', day: 'numeric', year: 'numeric' }) + ' ' +
                      date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       default:
-        return date.toLocaleString();
+        return date.toLocaleString(); // Default to general locale string
     }
-  };
+  }, [timeFilter]);
 
-  // Filter machines for the currently selected factory
-  const machinesInSelectedFactory = useMemo(() => {
-    return machines.filter(machine => selectedFactory.machines.includes(machine.machineID));
-  }, [selectedFactory, machines]);
 
+  // Show a loading indicator while data is being fetched
+  if (isLoadingData || !selectedFactoryId || !selectedFactory) {
+    return (
+      <div className="flex justify-center items-center h-full text-white text-xl">
+        Loading machines data...
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6">
-      <h2 className="text-2xl font-bold">Factories Overview</h2>
+    <div className="p-6 bg-gray-900 min-h-screen text-white">
+      <h2 className="text-3xl font-bold mb-6">Factory & Machine Overview</h2>
 
-      {/* Factory Selection Cards */}
-      <div className="flex space-x-4 overflow-x-auto pb-2">
-        {factories.map(factory => (
-          <div
-            key={factory.factoryID}
-            onClick={() => setSelectedFactory(factory)}
-            className={`min-w-[220px] h-40 rounded-xl cursor-pointer relative transition ${
-              selectedFactory.factoryID === factory.factoryID ? 'ring-2 ring-cyan-500' : 'opacity-70 hover:opacity-100'
-            }`}
-              style={{
-              backgroundImage: `url('https://placehold.co/220x160/28a745/ffffff?text=${factory.factoryID}')`, // Placeholder image
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-            }}
+      {/* Factory Selector */}
+      <div className="mb-6 flex flex-wrap items-center gap-4">
+        <label htmlFor="factory-select" className="text-lg">Select Factory:</label>
+        <select
+          id="factory-select"
+          className="bg-gray-800 border border-gray-700 rounded-md p-2 text-white focus:ring-blue-500 focus:border-blue-500"
+          value={selectedFactoryId || ''}
+          onChange={(e) => setSelectedFactoryId(e.target.value)}
+        >
+          {liveFactories.map(factory => (
+            <option key={factory.id} value={factory.id}>
+              {factory.name}
+            </option>
+          ))}
+        </select>
+
+        {/* Time Filter for Graphs */}
+        <div className="ml-auto flex gap-2">
+          {/* Removed 1 Min button */}
+          <button
+            onClick={() => setTimeFilter('1hour')}
+            className={`px-4 py-2 rounded-md transition ${timeFilter === '1hour' ? 'bg-blue-600' : 'bg-gray-700 hover:bg-gray-600'}`}
           >
-            <div className="absolute inset-0 bg-black/50 flex items-end p-3 text-white font-semibold text-lg">
-              {factory.factoryName}
-            </div>
-          </div>
-        ))}
+            1 Hour
+          </button>
+          <button
+            onClick={() => setTimeFilter('1day')}
+            className={`px-4 py-2 rounded-md transition ${timeFilter === '1day' ? 'bg-blue-600' : 'bg-gray-700 hover:bg-gray-600'}`}
+          >
+            1 Day
+          </button>
+          <button
+            onClick={() => setTimeFilter('1week')}
+            className={`px-4 py-2 rounded-md transition ${timeFilter === '1week' ? 'bg-blue-600' : 'bg-gray-700 hover:bg-gray-600'}`}
+          >
+            1 Week
+          </button>
+          <button
+            onClick={() => setTimeFilter('1month')}
+            className={`px-4 py-2 rounded-md transition ${timeFilter === '1month' ? 'bg-blue-600' : 'bg-gray-700 hover:bg-gray-600'}`}
+          >
+            1 Month
+          </button>
+        </div>
       </div>
 
       {/* Display Total Accumulated Values for Selected Factory */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <Card title="Total Consumed Energy" value={`${totalEnergy} kWh`} />
         <Card title="Total Water Consumption" value={`${totalWater} L`} />
         <Card title="Total Gas Consumption" value={`${totalGas} units`} />
         <Card title="Green Energy Production" value={`${greenEnergyStats.total !== null ? `${greenEnergyStats.total} kWh` : 'N/A'}`} />
       </div>
 
-      {/* Sensor Accumulation Graph */}
-      <div className="bg-gray-900 rounded-xl p-6 shadow">
-        <h3 className="text-lg font-semibold mb-4">Accumulation Over Time for {selectedFactory.factoryName}</h3>
 
-        <div className="flex justify-end mb-4">
-          <select
-            className="bg-gray-800 text-white p-2 rounded"
-            value={timeFilter}
-            onChange={(e) => setTimeFilter(e.target.value)}
-          >
-            <option value="1min">Last 1 Minute</option>
-            <option value="1hour">Last 1 Hour</option>
-            <option value="1day">Last 1 Day</option>
-            <option value="1week">Last 1 Week</option>
-            <option value="1month">Last 1 Month</option>
-          </select>
-        </div>
+      {/* Sensor Accumulation Graph */}
+      <div className="bg-gray-900 rounded-xl p-6 shadow mb-6">
+        <h3 className="text-lg font-semibold mb-4">Accumulation Over Time for {selectedFactory.name}</h3>
 
         <div className="w-full h-72">
           <ResponsiveContainer>
             <LineChart data={accumulatedSensorGraphData}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="time" tickFormatter={xAxisTickFormatter} />
+              <CartesianGrid strokeDasharray="3 3" stroke="#444" />
+              <XAxis dataKey="time" tickFormatter={xAxisTickFormatter} stroke="#999" />
 
               <YAxis yAxisId="energy" orientation="left" stroke="#00C49F" />
               <YAxis yAxisId="water" orientation="right" stroke="#FFBB28" />
@@ -496,14 +455,17 @@ export default function MachinesPage() {
               <Tooltip
                   labelFormatter={(label) => {
                     if (label instanceof Date) {
-                        if (timeFilter === '1min' || timeFilter === '1hour' || timeFilter === '1day') {
-                            return label.toLocaleString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                        // Removed 1min condition
+                        if (timeFilter === '1hour' || timeFilter === '1day') {
+                            return label.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
                         } else {
                             return label.toLocaleDateString();
                         }
                     }
                     return String(label);
                   }}
+                  contentStyle={{ backgroundColor: '#333', border: 'none', borderRadius: '8px' }}
+                  itemStyle={{ color: '#fff' }}
               />
               <Legend />
               <Line yAxisId="energy" type="monotone" dataKey="energy" name="Accumulated Energy (kWh)" stroke="#00C49F" />
@@ -514,7 +476,7 @@ export default function MachinesPage() {
         </div>
 
         <div className="bg-gray-800 rounded-xl p-6 shadow mt-4">
-          <h4 className="text-lg font-semibold mb-3">Consumption Statistics ({timeFilter.replace('1', 'Last 1 ').replace('min', 'Minute').replace('hour', 'Hour').replace('day', 'Day').replace('week', 'Week').replace('month', 'Month')})</h4>
+          <h4 className="text-lg font-semibold mb-3">Consumption Statistics ({timeFilter.replace('1', 'Last 1 ').replace('hour', 'Hour').replace('day', 'Day').replace('week', 'Week').replace('month', 'Month')})</h4> {/* Adjusted text */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <h5 className="text-base font-semibold text-gray-300 mb-1">Energy (kWh)</h5>
@@ -541,7 +503,7 @@ export default function MachinesPage() {
         </div>
 
         <div className="bg-gray-800 rounded-xl p-6 shadow mt-4">
-          <h4 className="text-lg font-semibold mb-3">Green Energy Production Statistics ({timeFilter.replace('1', 'Last 1 ').replace('min', 'Minute').replace('hour', 'Hour').replace('day', 'Day').replace('week', 'Week').replace('month', 'Month')})</h4>
+          <h4 className="text-lg font-semibold mb-3">Green Energy Production Statistics ({timeFilter.replace('1', 'Last 1 ').replace('hour', 'Hour').replace('day', 'Day').replace('week', 'Week').replace('month', 'Month')})</h4> {/* Adjusted text */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <h5 className="text-base font-semibold text-gray-300 mb-1">Production (kWh)</h5>
@@ -557,17 +519,16 @@ export default function MachinesPage() {
 
       {/* NEW: Machines in Selected Factory Section */}
       <div className="space-y-4 mt-6">
-        <h3 className="text-xl font-bold">Machines in {selectedFactory.factoryName}</h3>
+        <h3 className="text-xl font-bold">Machines in {selectedFactory.name}</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {machinesInSelectedFactory.map(machine => (
             <div
-              key={machine.machineID}
-              onClick={() => navigate('/sensors', { state: { machineId: machine.machineID } })}
+              key={machine.id}
+              onClick={() => navigate('/sensors', { state: { machineId: machine.id } })}
               className="bg-gray-900 rounded-xl p-4 shadow cursor-pointer hover:ring-2 hover:ring-blue-500 transition"
             >
-              <h4 className="text-lg font-semibold">{machine.machineName}</h4>
-              <p className="text-sm text-gray-400 mt-1">ID: {machine.machineID}</p>
-              {/* You can add more machine-specific data here if desired */}
+              <h4 className="text-lg font-semibold">{machine.name}</h4>
+              <p className="text-sm text-gray-400 mt-1">ID: {machine.id}</p>
               <p className="text-sm text-blue-400 mt-2">View Sensors →</p>
             </div>
           ))}
