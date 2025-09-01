@@ -408,7 +408,7 @@ export default function AnalysisPage() {
           onClick={handleExportReport}
           className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition duration-200"
         >
-          Export Comprehensive Report
+          Export Report
         </button>
       </div>
 
@@ -422,7 +422,7 @@ export default function AnalysisPage() {
               selectedFactory.id === factory.id ? 'ring-2 ring-cyan-500' : 'opacity-70 hover:opacity-100'
             }`}
             style={{
-              backgroundImage: `url('https://placehold.co/220x160/4CAF50/ffffff?text=${factory.id}')`,
+              backgroundImage: selectedFactory?.imageUrl ? `url(${selectedFactory.imageUrl})` : 'none',
               backgroundSize: 'cover',
               backgroundPosition: 'center',
             }}

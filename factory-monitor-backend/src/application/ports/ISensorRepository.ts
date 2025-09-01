@@ -20,6 +20,9 @@ export interface ISensorRepository {
   
   saveReading(reading: SensorReading): Promise<SensorReading>;
 
+  findReadingsBySensorId(sensorId: string): Promise<SensorReading[]>;
+  getAllSensorsWithHistoricalReadings(): Promise<Sensor[]>;
+
   
   findReadingsBySensorIdAndRange(sensorId: string, startDate: Date, endDate: Date): Promise<SensorReading[]>;
 }

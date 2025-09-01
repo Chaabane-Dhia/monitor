@@ -53,6 +53,10 @@ export class PgSensorRepository implements ISensorRepository {
     return sensorModels.map(this.mapSensorModelToEntity);
   }
 
+ 
+
+  
+
   /**
    * Retrieves a single sensor entity by its ID.
    * @param id The unique identifier of the sensor.
@@ -146,4 +150,78 @@ export class PgSensorRepository implements ISensorRepository {
     });
     return readings.map(this.mapSensorReadingModelToEntity);
   }
+
+/// HERE HERE
+   async getAllSensorsWithHistoricalReadings(): Promise<Sensor[]> {
+    const Sensors = await SensorModel.findAll(); 
+    
+    // Get sensor metadata
+    const allSensors: Sensor[] = Sensors.map(this.mapSensorModelToEntity);
+    const sensorsWithReadings: Sensor[] = [];
+
+    // Define a very wide date range to fetch all historical data
+    const veryOldDate = new Date('2025-01-01T00:00:00Z'); // Start from a sufficiently old date
+    const now = new Date();
+
+    for (const sensor of allSensors) {
+      // For each sensor, fetch its historical readings
+      const readings = await SensorReadingModel.findAll({
+      where: {
+        sensorId: sensor.id,
+        timestamp: {
+          [Op.between]: [veryOldDate, now], // Use Sequelize's Op.between for date range
+        },
+      },
+      order: [['timestamp', 'ASC']], // Order readings by timestamp ascending
+    });
+    const mappedReadings = readings.map(this.mapSensorReadingModelToEntity);
+    sensorsWithReadings.push({
+      ...sensor,
+      readings: mappedReadings
+    });
+
+    }
+    return sensorsWithReadings;
+  }
+
+ 
+
+
+
+  async findReadingsBySensorId(sensorId: string): Promise<SensorReading[]> {
+    const readings = await SensorReadingModel.findAll({
+      where: {
+        sensorId, 
+      },
+    });
+    return readings.map(this.mapSensorReadingModelToEntity);
+  }
+
+  
+ 
+
+
+   /**
+   * Retrieves all sensor entities from the database.
+   * @returns A promise that resolves to an array of Sensor entities.
+   
+  async findAllWithReadings(): Promise<Sensor[]> {
+    const sensorModels = await SensorModel.findAll();
+    
+    const readings = await SensorReadingModel.findAll({
+      where: { sensorId, },
+      order: [['timestamp', 'ASC']], // Order readings by timestamp ascending
+    });
+  
+  
+    
+   * Retrieves all sensor entities from the database.
+   * @returns A promise that resolves to an array of Sensor entities.
+   
+
+    return sensorModels.map(this.mapSensorModelToEntity);
+    
+  }*/
+
+
 }

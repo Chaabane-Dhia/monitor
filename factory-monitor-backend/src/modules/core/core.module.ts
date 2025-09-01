@@ -4,57 +4,109 @@ import { FactoryModel } from '../../database/models/FactoryModel';
 import { MachineModel } from '../../database/models/MachineModel';
 import { SensorModel } from '../../database/models/SensorModel';
 import { SensorReadingModel } from '../../database/models/SensorReadingModel';
+import { VehicleModel } from '../../database/models/VehicleModel';
+import { MileageRecordModel } from '../../database/models/MileageRecordModel';
 
-import { FACTORY_REPOSITORY_TOKEN, MACHINE_REPOSITORY_TOKEN, SENSOR_REPOSITORY_TOKEN, WEBSOCKET_SERVICE_TOKEN } from '../../application/ports/injection.tokens';
+import {
+  FACTORY_REPOSITORY_TOKEN,
+  MACHINE_REPOSITORY_TOKEN,
+  SENSOR_REPOSITORY_TOKEN,
+  WEBSOCKET_SERVICE_TOKEN,
+  VEHICLE_REPOSITORY_TOKEN,
+  MILEAGE_RECORD_REPOSITORY_TOKEN,
+} from '../../application/ports/injection.tokens';
 import { PgFactoryRepository } from '../../infrastructure/repositories/PgFactoryRepository';
 import { PgMachineRepository } from '../../infrastructure/repositories/PgMachineRepository';
 import { PgSensorRepository } from '../../infrastructure/repositories/PgSensorRepository';
+import { PgVehicleRepository } from '../../infrastructure/repositories/PgVehicleRepository';
+import { PgMileageRecordRepository } from '../../infrastructure/repositories/PgMileageRecordRepository';
 import { WebSocketService } from '../../infrastructure/web/WebSocketService';
 
 import { FactoryUseCases } from '../../application/use-cases/FactoryUseCases';
 import { MachineUseCases } from '../../application/use-cases/MachineUseCases';
 import { SensorUseCases } from '../../application/use-cases/SensorUseCases';
-import { ConfigService } from '@nestjs/config'; // Import ConfigService
+import { ConfigService } from '@nestjs/config';
+import { LiveDataService } from '../../live-data/live-data.service';
+import { ScheduleModule } from '@nestjs/schedule';
 
-@Global() // Makes providers in this module available everywhere
+@Global()
 @Module({
   imports: [
-    // Register Sequelize models for this module to use
-    SequelizeModule.forFeature([FactoryModel, MachineModel, SensorModel, SensorReadingModel]),
+    SequelizeModule.forFeature([
+      FactoryModel,
+      MachineModel,
+      SensorModel,
+      SensorReadingModel,
+      VehicleModel,
+      MileageRecordModel,
+    ]),
+    ScheduleModule.forRoot(),
   ],
   providers: [
-    // --- Repositories ---
-    // Provide concrete implementations for the repository interfaces using their tokens
-    { provide: FACTORY_REPOSITORY_TOKEN, useClass: PgFactoryRepository },
-    { provide: MACHINE_REPOSITORY_TOKEN, useClass: PgMachineRepository },
-    { provide: SENSOR_REPOSITORY_TOKEN, useClass: PgSensorRepository },
+    // --- Repositories Providers ---
+    {
+      provide: FACTORY_REPOSITORY_TOKEN,
+      useClass: PgFactoryRepository,
+    },
+    {
+      provide: MACHINE_REPOSITORY_TOKEN,
+      useClass: PgMachineRepository,
+    },
+    {
+      provide: SENSOR_REPOSITORY_TOKEN,
+      useClass: PgSensorRepository,
+    },
+    {
+      provide: VEHICLE_REPOSITORY_TOKEN,
+      useClass: PgVehicleRepository,
+    },
+    {
+      provide: MILEAGE_RECORD_REPOSITORY_TOKEN,
+      useClass: PgMileageRecordRepository,
+    },
+
+    // --- Services ---
+    LiveDataService,
+    SensorUseCases,
 
     // --- WebSocket Service ---
-    // Use a factory function to correctly inject dependencies into WebSocketService
     {
       provide: WEBSOCKET_SERVICE_TOKEN,
-      useFactory: (configService: ConfigService, sensorRepo: PgSensorRepository) => {
-        console.log('CoreModule: Creating WebSocketService instance with injected sensorRepo.');
-        return new WebSocketService(configService, sensorRepo);
+      useFactory: (
+        configService: ConfigService,
+        sensorRepo: PgSensorRepository,
+        factoryRepo: PgFactoryRepository,
+        machineRepo: PgMachineRepository,
+        liveDataService: LiveDataService,
+      ) => {
+        console.log('CoreModule: Creating WebSocketService instance with injected dependencies.');
+        return new WebSocketService(configService, sensorRepo, factoryRepo, machineRepo, liveDataService);
       },
-      inject: [ConfigService, SENSOR_REPOSITORY_TOKEN], // Specify dependencies to inject
+      inject: [
+        ConfigService,
+        SENSOR_REPOSITORY_TOKEN,
+        FACTORY_REPOSITORY_TOKEN,
+        MACHINE_REPOSITORY_TOKEN,
+        LiveDataService,
+      ],
     },
 
     // --- Use Cases ---
-    // NestJS will automatically resolve their dependencies (repositories and WebSocketService)
     FactoryUseCases,
     MachineUseCases,
     SensorUseCases,
   ],
   exports: [
-    // Export all providers that need to be accessible from other modules (like controllers)
     FACTORY_REPOSITORY_TOKEN,
     MACHINE_REPOSITORY_TOKEN,
     SENSOR_REPOSITORY_TOKEN,
     WEBSOCKET_SERVICE_TOKEN,
+    LiveDataService,
     FactoryUseCases,
     MachineUseCases,
     SensorUseCases,
+    VEHICLE_REPOSITORY_TOKEN,
+    MILEAGE_RECORD_REPOSITORY_TOKEN,
   ],
 })
 export class CoreModule {}

@@ -10,7 +10,7 @@ import { CoreModule } from './modules/core/core.module'; // Core module providin
 import { FactoryModule } from './modules/factory/factory.module'; // Feature module for factories
 import { SensorModule } from './modules/sensor/sensor.module';   // Feature module for sensors
 import { MachineModule } from './modules/machine/machine.module'; // Feature module for machines (NEWLY ADDED)
-
+import { AiModule } from './ai/ai.module';
 @Module({
   imports: [
     // Global configuration module for environment variables
@@ -38,6 +38,7 @@ import { MachineModule } from './modules/machine/machine.module'; // Feature mod
     FactoryModule,
     SensorModule,
     MachineModule, // Ensure MachineModule is imported here
+    AiModule, // Import the AI module
   ],
   controllers: [AppController], // Register main app controller
   providers: [AppService],     // Register main app service

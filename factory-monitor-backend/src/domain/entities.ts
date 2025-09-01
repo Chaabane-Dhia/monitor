@@ -28,10 +28,34 @@ export interface Machine {
   sensors: string[]; // List of sensor IDs associated with this machine
 }
 
+
 // Represents a factory, the top-level organizational unit.
 export interface Factory {
   id: string;
   name: string;
   greenEnergySensorId?: string | null; // Optional: ID of the sensor that tracks green energy production for this factory
   machines: string[]; // List of machine IDs belonging to this factory
+  latitude?: number | null;
+  longitude?: number | null;
+  description?: string | null;
+  imageUrl?: string | null;
+  vehicleIds?: string[] | null;
+}
+
+// Represents a vehicle within a factory.
+export interface Vehicle {
+  id: string;
+  name: string;
+  number: string; // Vehicle's license plate or identification number
+  gasConsumptionPerKm: number; // Gas consumption in liters per kilometer
+  factoryId: string; // The ID of the factory this vehicle belongs to
+  mileageList: MileageRecord[]; // A list of travel records
+}
+
+export interface MileageRecord {
+  id?: number;
+  distance: number; // The distance traveled in kilometers
+  date: Date;
+  operator: string; // The worker who drove the vehicle
+  vehicleId: string; // The ID of the vehicle this record belongs to
 }

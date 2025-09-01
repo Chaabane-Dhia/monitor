@@ -15,6 +15,12 @@ export default function Sidebar() {
         }>
           Analysis
         </NavLink>
+        
+        <NavLink to="/PredictionTestPage" className={({ isActive }) =>
+          `block px-4 py-2 rounded hover:bg-gray-800 ${isActive ? 'bg-gray-800 font-semibold' : ''}`
+        }>
+          AI Prediction
+        </NavLink>
       </nav>
     </aside>
   );

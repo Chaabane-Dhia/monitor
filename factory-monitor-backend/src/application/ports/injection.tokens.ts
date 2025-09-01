@@ -4,4 +4,6 @@
 export const FACTORY_REPOSITORY_TOKEN = 'IFactoryRepository';
 export const MACHINE_REPOSITORY_TOKEN = 'IMachineRepository';
 export const SENSOR_REPOSITORY_TOKEN = 'ISensorRepository';
+export const VEHICLE_REPOSITORY_TOKEN = 'IVehicleRepository'; 
+export const MILEAGE_RECORD_REPOSITORY_TOKEN = 'IMileageRecordRepository'; 
 export const WEBSOCKET_SERVICE_TOKEN = 'IWebSocketService';

@@ -3,41 +3,52 @@ import { IFactoryRepository } from '../../application/ports/IFactoryRepository';
 import { Factory } from '../../domain/entities';
 import { FactoryModel, FactoryCreationAttributes } from '../../database/models/FactoryModel';
 import { MachineModel } from '../../database/models/MachineModel'; // Import MachineModel to query for associated machine IDs
+import { VehicleModel } from '../../database/models/VehicleModel'; // NEW: Import VehicleModel
 
 @Injectable()
 export class PgFactoryRepository implements IFactoryRepository {
 
   /**
-   * Maps a Sequelize FactoryModel instance to a domain Factory entity.
-   * This method now also fetches and includes the IDs of machines belonging to this factory.
+   * Maps a Sequelize FactoryModel instance to a domain Factory entity, including associated machine and vehicle IDs.
    * @param model The Sequelize FactoryModel instance.
    * @returns A Promise resolving to the domain Factory entity.
    */
   private async mapFactoryModelToEntity(model: FactoryModel): Promise<Factory> {
     // Fetch associated machines to get their IDs.
-    // We only need the 'id' attribute to populate the 'machines' array in the Factory entity.
     const machines = await MachineModel.findAll({
       where: { factoryId: model.id },
-      attributes: ['id'], // Select only the 'id' column
+      attributes: ['id'],
     });
-    const machineIds = machines.map(m => m.id); // Extract just the IDs
+    const machineIds = machines.map(m => m.id);
+
+    // NEW: Fetch associated vehicles to get their IDs.
+    const vehicles = await VehicleModel.findAll({
+      where: { factoryId: model.id },
+      attributes: ['id'],
+    });
+    const vehicleIds = vehicles.map(v => v.id);
 
     return {
       id: model.id,
       name: model.name,
-      greenEnergySensorId: model.greenEnergySensorId || null, // Ensure null if undefined
-      machines: machineIds, // Populate the array with machine IDs
+      greenEnergySensorId: model.greenEnergySensorId || null,
+      machines: machineIds,
+      vehicleIds: vehicleIds,
+      latitude: model.latitude || null,
+      longitude: model.longitude || null,
+      description: model.description || null,
+      imageUrl: model.imageUrl || null,
     };
   }
 
   /**
-   * Retrieves all factory entities from the database.
+   * Retrieves all factory entities, including their associated machine and vehicle IDs.
    * @returns A promise that resolves to an array of Factory entities.
    */
   async findAll(): Promise<Factory[]> {
     const factoryModels = await FactoryModel.findAll();
+
     const factories: Factory[] = [];
-    // Map each model to an entity, awaiting the async mapping function
     for (const model of factoryModels) {
       factories.push(await this.mapFactoryModelToEntity(model));
     }
@@ -64,16 +75,22 @@ export class PgFactoryRepository implements IFactoryRepository {
       id: factory.id,
       name: factory.name,
       greenEnergySensorId: factory.greenEnergySensorId,
+      latitude: factory.latitude,
+      longitude: factory.longitude,
+      description: factory.description,
+      imageUrl: factory.imageUrl,
+      // We no longer rely on vehicleIds from the domain entity for the upsert,
+      // as the association is now handled at the model level (via VehicleModel.factoryId).
     };
 
-    // upsert will insert if not exists, or update if exists based on primary key 'id'
     const [dbFactory] = await FactoryModel.upsert(
       factoryDataForUpsert,
       {
-        returning: true, // Return the updated/created instance
-        conflictFields: ['id'] // Specify the field(s) to check for conflict (primary key)
-      }
+        returning: true,
+        conflictFields: ['id'],
+      },
     );
+
     return await this.mapFactoryModelToEntity(dbFactory);
   }
 }

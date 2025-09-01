@@ -38,4 +38,26 @@ export interface Factory {
   name: string; // Changed from factoryName to name to match backend
   greenEnergySensorId?: string | null; // Optional: ID of the sensor that tracks green energy production for this factory
   machines: string[]; // List of machine IDs belonging to this factory
+  latitude?: number | null;
+  longitude?: number | null;
+  description?: string | null;
+  imageUrl?: string | null;
+  vehicleIds?: string[] | null;
+}
+
+export interface Vehicle {
+  id: string;
+  name: string;
+  number: string;
+  gasConsumptionPerKm: number;
+  factoryId: string;
+  mileageList: MileageRecord[];
+}
+
+export interface MileageRecord {
+  id?: number;
+  distance: number;
+  date: Date;
+  operator: string;
+  vehicleId: string;
 }

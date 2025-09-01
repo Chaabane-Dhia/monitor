@@ -1,10 +1,16 @@
 import { Server as SocketIOServer } from 'socket.io';
 import { Server as HttpServer } from 'http';
-import { SensorReading, Sensor } from '../../domain/entities'; // Import Sensor entity
-import { Injectable, OnModuleInit, Inject } from '@nestjs/common';
+import { SensorReading, Sensor, Machine, Factory } from '../../domain/entities'; // Import all necessary entities
+import { Injectable, OnModuleInit, Inject, Logger } from '@nestjs/common'; // Add Logger
 import { ConfigService } from '@nestjs/config';
 import { ISensorRepository } from '../../application/ports/ISensorRepository';
 import { SENSOR_REPOSITORY_TOKEN } from '../../application/ports/injection.tokens';
+import { LiveDataService } from '../../live-data/live-data.service'; // NEW: Import LiveDataService
+import { IFactoryRepository } from '../../application/ports/IFactoryRepository'; // NEW: Import Factory Repository
+import { FACTORY_REPOSITORY_TOKEN } from '../../application/ports/injection.tokens'; // NEW: Import Factory Repo Token
+import { IMachineRepository } from '../../application/ports/IMachineRepository'; // NEW: Import Machine Repository
+import { MACHINE_REPOSITORY_TOKEN } from '../../application/ports/injection.tokens'; // NEW: Import Machine Repo Token
+import { SensorUseCases } from '../../application/use-cases/SensorUseCases';
 
 @Injectable()
 export class WebSocketService implements OnModuleInit {
@@ -12,99 +18,101 @@ export class WebSocketService implements OnModuleInit {
   private httpServer: HttpServer | null = null;
   private _readyPromise: Promise<void>;
   private _resolveReadyPromise: (() => void) | null = null;
+  private readonly logger = new Logger(WebSocketService.name); // Add Logger instance
 
   constructor(
     private configService: ConfigService,
-    @Inject(SENSOR_REPOSITORY_TOKEN) private sensorRepo: ISensorRepository
+    @Inject(SENSOR_REPOSITORY_TOKEN) private sensorRepo: ISensorRepository,
+    @Inject(FACTORY_REPOSITORY_TOKEN) private factoryRepo: IFactoryRepository,
+    @Inject(MACHINE_REPOSITORY_TOKEN) private machineRepo: IMachineRepository,
+    private liveDataService: LiveDataService,
+    
   ) {
-    console.log('WebSocketService: Constructor called. Initializing _readyPromise.');
-    console.log('WebSocketService: sensorRepo injected successfully:', !!this.sensorRepo);
-    this._readyPromise = new Promise(resolve => {
+    this._readyPromise = new Promise((resolve) => {
       this._resolveReadyPromise = resolve;
     });
-    console.log('WebSocketService: _readyPromise and _resolveReadyPromise set in constructor.');
   }
 
-  onModuleInit() {
-    console.log('WebSocketService: OnModuleInit called.');
+  public onModuleInit() {
+    this.logger.log('WebSocketService initialized.');
+    this.startPeriodicLiveDataUpdate();
   }
 
-  public initialize(httpServer: HttpServer): void {
-    if (this.io) {
-      console.warn('WebSocketService: Socket.IO already initialized. Skipping initialization.');
-      return;
-    }
-    this.httpServer = httpServer;
-    console.log('WebSocketService: Initializing Socket.IO with provided HTTP server.');
-
-    this.io = new SocketIOServer(this.httpServer, {
-      cors: {
-        origin: '*', // This must be '*' for local file testing
-        methods: ["GET", "POST"]
-      }
-    });
-
-    this.io.on('connection', (socket) => {
-      console.log('WebSocketService: A client connected via WebSocket:', socket.id);
-      socket.on('disconnect', () => {
-        console.log('WebSocketService: Client disconnected via WebSocket:', socket.id);
-      });
-    });
-
-    console.log('WebSocketService: Socket.IO instance created and event listeners set up.');
-  }
-
-  public setReady(): void {
-    console.log('WebSocketService: setReady() called. Current _resolveReadyPromise:', this._resolveReadyPromise);
-    if (this._resolveReadyPromise) {
-      this._resolveReadyPromise();
-      this._resolveReadyPromise = null;
-      console.log('WebSocketService: _readyPromise resolved and _resolveReadyPromise cleared.');
-    } else {
-      console.warn('WebSocketService: setReady() called but _resolveReadyPromise was null or already resolved. This should not happen if called once.');
-    }
-  }
-
-  public async whenReady(): Promise<void> {
-    console.log('WebSocketService: whenReady() called. Awaiting _readyPromise.');
-    return this._readyPromise;
-  }
-
-  public async emitSensorUpdate(reading: SensorReading): Promise<void> {
+  public initialize(httpServer: HttpServer) {
     if (!this.io) {
-      console.error('WebSocketService: Socket.IO not initialized. Cannot emit sensor update (this.io is null).');
-      return;
+      this.httpServer = httpServer;
+      this.io = new SocketIOServer(this.httpServer, {
+        cors: {
+          origin: '*', // Allow all origins for development
+          methods: ['GET', 'POST'],
+        },
+      });
+      this.io.on('connection', (socket) => {
+        this.logger.log(`Client connected: ${socket.id}`);
+        // You can add more event listeners here if needed
+        socket.on('disconnect', () => {
+          this.logger.log(`Client disconnected: ${socket.id}`);
+        });
+      });
     }
-
-    console.log(`WebSocketService: Attempting to fetch sensor ${reading.sensorId} for reading:`, reading);
-    // FIX: Declare sensorDetails with the correct type 'Sensor | null'
-    let sensorDetails: Sensor | null = null;
-    try {
-        if (this.sensorRepo) {
-            sensorDetails = await this.sensorRepo.findById(reading.sensorId);
-            console.log(`WebSocketService: Sensor ${reading.sensorId} found:`, sensorDetails ? { name: sensorDetails.name, unit: sensorDetails.unit } : 'null');
-        } else {
-            console.error('WebSocketService: sensorRepo is null or undefined, cannot fetch sensor details.');
-        }
-    } catch (error) {
-        console.error(`WebSocketService: Error fetching sensor ${reading.sensorId}:`, error);
-    }
-
-    const emittedData = {
-      id: reading.id,
-      sensorId: reading.sensorId,
-      sensorName: sensorDetails ? sensorDetails.name : 'Unknown Sensor',
-      value: reading.value,
-      timestamp: reading.timestamp,
-      sensorUnit: sensorDetails ? sensorDetails.unit : 'N/A'
-    };
-
-    console.log('WebSocketService: Emitting data:', emittedData);
-
-    this.io.emit('sensorUpdate', emittedData);
   }
 
   public getIoInstance(): SocketIOServer | null {
     return this.io;
+  }
+
+  public setReady() {
+    if (this._resolveReadyPromise) {
+      this._resolveReadyPromise();
+      this._resolveReadyPromise = null;
+    }
+  }
+
+  public async getReadyPromise(): Promise<void> {
+    return this._readyPromise;
+  }
+
+  // NEW: Add an emitEvent method to broadcast messages to all connected clients
+  public emitEvent(event: string, data: any): void {
+    if (this.io) {
+      this.io.emit(event, data);
+    }
+  }
+
+  // NEW: A periodic task to update LiveDataService with all factories, machines, and sensors
+  private async startPeriodicLiveDataUpdate() {
+    // Update immediately on init
+    await this.updateAllLiveData();
+
+    // Then update every 5 seconds (adjust interval as needed)
+    setInterval(async () => {
+      await this.updateAllLiveData();
+    }, 120000); // Update every 5 seconds (5000ms)
+  }
+
+  // NEW: Helper method to fetch all data and update LiveDataService
+  private async updateAllLiveData() {
+    try {
+      // Fetch all factories, machines, and sensors (with their full readings history)
+      // This assumes your repositories can provide all data.
+      const factories = await this.factoryRepo.findAll();
+      const machines = await this.machineRepo.findAll();
+      // For sensors, we need to ensure findAll() or a similar method returns sensors with all their readings.
+      // If sensorRepo.findAll() does not include readings, you might need a dedicated method or to fetch readings separately.
+      //const sensors = await this.sensorRepo.findAll();
+      const sensors = await this.sensorRepo.getAllSensorsWithHistoricalReadings();
+      
+      //this.logger.log(`Sensoreadings length: ${sensors.length}`);
+      //this.logger.log('First 5 readings of the first sensor:', sensors[0].id, sensors[0].name + ' - Readings:', sensors[0].readings.slice(0, 5));
+  
+      
+
+      // Update the LiveDataService
+      this.liveDataService.updateLiveData(factories, machines, sensors);
+      //this.logger.debug('LiveDataService updated with all factories, machines, and sensors.');
+
+    } catch (error) {
+      this.logger.error(`Error updating LiveDataService: ${error.message}`, error.stack);
+    }
   }
 }

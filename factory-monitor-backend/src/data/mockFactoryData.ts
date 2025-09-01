@@ -2,9 +2,9 @@ import { Factory, Machine, Sensor, SensorReading } from '../domain/entities';
 
 // Constants for data generation
 const SIMULATION_INTERVAL_SECONDS = 15; // Default interval for smaller graphs/sensors
-const LONG_INTERVAL_SECONDS = 60 * 60; // 20 minutes in seconds (Updated comment)
+const LONG_INTERVAL_SECONDS = 10 * 60; // 5 minutes in seconds (Updated comment)
 // Calculate reading count for ~1 month at 20-minute intervals
-const LONG_READING_COUNT = Math.ceil(1 * 30 * 24 * 60 * 60 / LONG_INTERVAL_SECONDS);
+const LONG_READING_COUNT = Math.ceil(1 * 8 * 24 * 60 * 60 / LONG_INTERVAL_SECONDS);
 const MAX_SMALL_SENSOR_READINGS = 60; // Max readings for small sensors (e.g., 10 minutes at 10s interval)
 
 
@@ -76,8 +76,30 @@ const createMockSensor = (
 
 // --- Define Factories ---
 export const factoriesData: Factory[] = [
-  { id: "F1", name: "Alpha Industrial Co.", greenEnergySensorId: "GE1", machines: ["M1", "M2", "M3"] },
-  { id: "F2", name: "Beta Manufacturing Ltd.", greenEnergySensorId: "GE2", machines: ["M4", "M5", "M6"] },
+  { 
+    id: "F1", 
+    name: "Alpha Industrial Co.", 
+    greenEnergySensorId: "GE1", 
+    machines: ["M1", "M2", "M3"],
+    latitude: 40.7128,
+    longitude: -74.0060,
+    description: "Acme Manufacturing is a leader in advanced fabrication and assembly, specializing in large-scale industrial components and rapid prototyping. We utilize a state-of-the-art facility with cutting-edge robotics and sustainable practices to deliver high-quality products to clients worldwide. \n\n For business inquiries, please contact our team at: \n Email: info@acmemanufacturing.com \n Phone: +1 (555) 123-4567"
+,
+    imageUrl: "https://t3.ftcdn.net/jpg/01/02/59/14/360_F_102591496_V9eadDA5IvkpHcX5T5xxjeal4HbvM57i.jpg",
+    vehicleIds: ["V1", "V2"],
+  },
+  { 
+    id: "F2", 
+    name: "Beta Manufacturing Ltd.", 
+    greenEnergySensorId: "GE2", 
+    machines: ["M4", "M5", "M6"],
+    latitude: 34.0522,
+    longitude: -118.2437,
+    description: "Acme Manufacturing is a leader in advanced fabrication and assembly, specializing in large-scale industrial components and rapid prototyping. We utilize a state-of-the-art facility with cutting-edge robotics and sustainable practices to deliver high-quality products to clients worldwide. \n\n For business inquiries, please contact our team at: \n Email: info@acmemanufacturing.com \n Phone: +1 (555) 123-4567"
+,
+    imageUrl: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQv0v15p7ir2dHmNithECf37L0Sts-ppCN8YA&s",
+    vehicleIds: ["V3", "V4"],
+  },
 ];
 
 // --- Define Machines ---
